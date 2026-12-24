@@ -1,0 +1,164 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Bricolage Grotesque", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+  --color-violet-pop: #8B5CF6;
+  --color-coral-pop: #FF6B6B;
+  --color-mint-pop: #10B981;
+  --color-lemon-pop: #FACC15;
+  --color-ink-pop: #1E1B4B;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+  }
+
+  body {
+    background-color: #FFFDF7;
+    background-image: radial-gradient(rgba(30, 27, 75, 0.14) 1.5px, transparent 1.5px);
+    background-size: 22px 22px;
+    color: #1E1B4B;
+  }
+
+  .dark body {
+    background-color: #131126;
+    background-image: radial-gradient(rgba(139, 92, 246, 0.28) 1.5px, transparent 1.5px);
+    background-size: 22px 22px;
+    color: #F5F3FF;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  textarea:focus-visible,
+  input:focus-visible {
+    outline: 3px solid #8B5CF6;
+    outline-offset: 2px;
+  }
+
+  .dark button:focus-visible,
+  .dark a:focus-visible,
+  .dark textarea:focus-visible,
+  .dark input:focus-visible {
+    outline-color: #FACC15;
+  }
+}
+
+/* Neo-Brutalist Pop & Arcade 3D Card & Button Primitives */
+.pop-card {
+  border-radius: 1.5rem;
+  border: 2px solid #1E1B4B;
+  box-shadow: 4px 4px 0px #1E1B4B;
+}
+.dark .pop-card {
+  border-color: #4C4591;
+  box-shadow: 4px 4px 0px #070514;
+}
+
+.pop-btn {
+  border: 2px solid #1E1B4B;
+  box-shadow: 4px 4px 0px #1E1B4B;
+  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 120ms cubic-bezier(0.16, 1, 0.3, 1), background-color 140ms ease;
+}
+.pop-btn:hover:not(:disabled) {
+  transform: translate(-1px, -1px);
+  box-shadow: 5px 5px 0px #1E1B4B;
+}
+.pop-btn:active:not(:disabled) {
+  transform: translate(2px, 2px);
+  box-shadow: 0px 0px 0px #1E1B4B;
+}
+.dark .pop-btn {
+  border-color: #4C4591;
+  box-shadow: 4px 4px 0px #070514;
+}
+.dark .pop-btn:hover:not(:disabled) {
+  box-shadow: 5px 5px 0px #070514;
+}
+.dark .pop-btn:active:not(:disabled) {
+  box-shadow: 0px 0px 0px #070514;
+}
+
+.pop-btn-sm {
+  border: 2px solid #1E1B4B;
+  box-shadow: 3px 3px 0px #1E1B4B;
+  transition: transform 110ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 110ms cubic-bezier(0.16, 1, 0.3, 1), background-color 140ms ease;
+}
+.pop-btn-sm:hover:not(:disabled) {
+  transform: translate(-1px, -1px);
+  box-shadow: 4px 4px 0px #1E1B4B;
+}
+.pop-btn-sm:active:not(:disabled) {
+  transform: translate(2px, 2px);
+  box-shadow: 0px 0px 0px #1E1B4B;
+}
+.dark .pop-btn-sm {
+  border-color: #4C4591;
+  box-shadow: 3px 3px 0px #070514;
+}
+.dark .pop-btn-sm:hover:not(:disabled) {
+  box-shadow: 4px 4px 0px #070514;
+}
+.dark .pop-btn-sm:active:not(:disabled) {
+  box-shadow: 0px 0px 0px #070514;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes confetti-fly {
+  0% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(0.5) rotate(0deg);
+  }
+  70% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(var(--tx), var(--ty)) scale(1.1) rotate(var(--rot));
+  }
+}
+
+@keyframes done-pop {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-confetti-fly {
+  animation: confetti-fly 850ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-done-pop {
+  animation: done-pop 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-confetti-fly,
+  .animate-done-pop {
+    animation: none !important;
+  }
+  .pop-btn,
+  .pop-btn-sm {
+    transition: none !important;
+  }
+  html {
+    scroll-behavior: auto;
+  }
+}

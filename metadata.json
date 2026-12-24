@@ -1,0 +1,6 @@
+{
+  "name": "DoneIn5",
+  "description": "Turn nagging life-admin tasks into ready-to-send messages, call scripts, and 2-minute micro-steps so you finish them right away.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
