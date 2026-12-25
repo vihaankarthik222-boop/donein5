@@ -1,14 +1,16 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowRight, CheckCircle2, Receipt, Undo2, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowRight, CheckCircle2, CloudOff, Receipt, Undo2, X } from "lucide-react";
 import type {
   AchievementBadge,
   AppView,
+  AuthUserProfile,
   CompletedTask,
   DraftTone,
   ExecutionKit,
   ObjectionHandler,
   QuotaInfo,
   SoundscapeMode,
+  SyncStatus,
   TaskCategory,
   ThemeMode,
   WorkspaceState,
@@ -48,6 +50,17 @@ import { HowItWorksView } from "./components/HowItWorksView";
 import { SettingsModal } from "./components/SettingsModal";
 import { DecisionRouletteModal } from "./components/DecisionRouletteModal";
 import { ReceiptOfReliefModal } from "./components/ReceiptOfReliefModal";
+import { AccountModal } from "./components/AccountModal";
+import {
+  formatAuthError,
+  isFirebaseConfigured,
+  loadCloudWorkspace,
+  mergeWorkspaces,
+  saveCloudWorkspace,
+  signInWithGoogle,
+  signOutUser,
+  subscribeToAuth,
+} from "./lib/firebase";
 
 interface GeneratedKitResponse {
   kit: {
@@ -122,6 +135,187 @@ export default function App() {
   const toastTimerRef = useRef<number | null>(null);
   const badgeTimerRef = useRef<number | null>(null);
   const audioUnlockedRef = useRef(false);
+
+  // Optional Google Sign-In & Cloud Firestore Sync state
+  const [accountOpen, setAccountOpen] = useState(false);
+  const [authUser, setAuthUser] = useState<AuthUserProfile | null>(null);
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>("local");
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  const workspaceRef = useRef<WorkspaceState>(workspace);
+  const cloudReadyUidRef = useRef<string | null>(null);
+  const lastSyncedSignatureRef = useRef<string>("");
+  const syncTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    workspaceRef.current = workspace;
+  }, [workspace]);
+
+  const buildSyncSignature = useCallback((ws: WorkspaceState): string => {
+    return JSON.stringify({
+      activeKits: ws.activeKits.map((k) => ({
+        id: k.id,
+        original_task: k.original_task,
+        task_title: k.task_title,
+        category: k.category,
+        micro_step: k.micro_step,
+        step_history: k.step_history,
+        subject_line: k.subject_line,
+        est_minutes_saved: k.est_minutes_saved,
+        drafts: k.drafts,
+        selected_tone: k.selected_tone,
+        call_script: k.call_script,
+        checklist: k.checklist,
+        objections: k.objections,
+        created_at: k.created_at,
+        pinned: k.pinned,
+        timer_completed: k.timer_completed,
+      })),
+      activeKitId: ws.activeKitId,
+      completedTasks: ws.completedTasks,
+      activeDays: ws.activeDays,
+      unlockedBadges: ws.unlockedBadges,
+      toneShiftsCount: ws.toneShiftsCount,
+      soundEnabled: ws.soundEnabled,
+      soundscapeMode: ws.soundscapeMode,
+      soundscapeVolume: ws.soundscapeVolume,
+    });
+  }, []);
+
+  const syncSignature = useMemo(
+    () => buildSyncSignature(workspace),
+    [buildSyncSignature, workspace],
+  );
+
+  // Subscribe to Firebase Auth changes (no-op if env vars aren't configured)
+  useEffect(() => {
+    if (!isFirebaseConfigured) return;
+    let active = true;
+    const unsubscribe = subscribeToAuth(async (user) => {
+      if (!active) return;
+      if (!user) {
+        cloudReadyUidRef.current = null;
+        lastSyncedSignatureRef.current = "";
+        setAuthUser(null);
+        setSyncStatus("local");
+        setLastSyncedAt(null);
+        return;
+      }
+
+      setAuthUser(user);
+      if (cloudReadyUidRef.current === user.uid) return;
+
+      setSyncStatus("syncing");
+      setAuthError(null);
+      try {
+        const cloudData = await loadCloudWorkspace(user.uid);
+        if (!active) return;
+        const merged = mergeWorkspaces(workspaceRef.current, cloudData);
+        const mergedSig = buildSyncSignature(merged);
+        lastSyncedSignatureRef.current = mergedSig;
+        workspaceRef.current = merged;
+        setWorkspace(merged);
+        const syncedAt = await saveCloudWorkspace(user.uid, merged);
+        if (!active) return;
+        cloudReadyUidRef.current = user.uid;
+        setLastSyncedAt(syncedAt);
+        setSyncStatus("synced");
+      } catch (err) {
+        if (!active) return;
+        setSyncStatus("error");
+        setAuthError(formatAuthError(err));
+      }
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+      if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
+    };
+  }, [buildSyncSignature]);
+
+  // Debounced cloud sync on meaningful workspace updates (skips timer ticks)
+  useEffect(() => {
+    if (!authUser || cloudReadyUidRef.current !== authUser.uid) return;
+    if (syncSignature === lastSyncedSignatureRef.current) return;
+
+    setSyncStatus("syncing");
+    if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
+    syncTimerRef.current = window.setTimeout(async () => {
+      const targetUid = authUser.uid;
+      const snapshot = workspaceRef.current;
+      const snapshotSig = buildSyncSignature(snapshot);
+      try {
+        const syncedAt = await saveCloudWorkspace(targetUid, snapshot);
+        if (cloudReadyUidRef.current === targetUid) {
+          lastSyncedSignatureRef.current = snapshotSig;
+          setLastSyncedAt(syncedAt);
+          setSyncStatus("synced");
+        }
+      } catch (err) {
+        if (cloudReadyUidRef.current === targetUid) {
+          setSyncStatus("error");
+          setAuthError(formatAuthError(err));
+        }
+      }
+    }, 1200);
+
+    return () => {
+      if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
+    };
+  }, [authUser, buildSyncSignature, syncSignature]);
+
+  const handleSignInGoogle = async () => {
+    if (authBusy) return;
+    setAuthBusy(true);
+    setAuthError(null);
+    try {
+      await signInWithGoogle();
+    } catch (err) {
+      setAuthError(formatAuthError(err));
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    if (authBusy) return;
+    setAuthBusy(true);
+    setAuthError(null);
+    try {
+      if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
+      await signOutUser();
+      cloudReadyUidRef.current = null;
+      lastSyncedSignatureRef.current = "";
+      setSyncStatus("local");
+      setLastSyncedAt(null);
+    } catch (err) {
+      setAuthError(formatAuthError(err));
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleSyncNow = async () => {
+    if (!authUser || syncStatus === "syncing") return;
+    setSyncStatus("syncing");
+    setAuthError(null);
+    try {
+      const cloudData = await loadCloudWorkspace(authUser.uid);
+      const merged = mergeWorkspaces(workspaceRef.current, cloudData);
+      const mergedSig = buildSyncSignature(merged);
+      lastSyncedSignatureRef.current = mergedSig;
+      workspaceRef.current = merged;
+      setWorkspace(merged);
+      const syncedAt = await saveCloudWorkspace(authUser.uid, merged);
+      setLastSyncedAt(syncedAt);
+      setSyncStatus("synced");
+    } catch (err) {
+      setSyncStatus("error");
+      setAuthError(formatAuthError(err));
+    }
+  };
 
   // Sync Tailwind .dark class and persist theme preference
   useEffect(() => {
@@ -664,18 +858,40 @@ export default function App() {
         onToggleTheme={handleToggleTheme}
         onOpenSettings={() => setSettingsOpen(true)}
         onNewTask={handleNewTask}
+        user={authUser}
+        syncStatus={syncStatus}
+        onOpenAccount={() => {
+          setAuthError(null);
+          setAccountOpen(true);
+        }}
       />
 
       <main className="mx-auto w-full max-w-[1180px] flex-1 px-5 py-8 sm:px-6 lg:py-10">
         {view === "workspace" && (
           <div className="space-y-6">
-            <div className="max-w-2xl">
-              <h1 className="font-display text-3xl font-bold tracking-tight text-[#1E1B4B] sm:text-5xl dark:text-[#F5F3FF]">
-                Smash the small stuff you keep putting off.
-              </h1>
-              <p className="mt-3 text-[15px] font-medium leading-relaxed text-[#1E1B4B]/75 dark:text-[#DDD6FE]">
-                Turn any nagging errand, awkward reply, or overdue call into ready-to-send drafts, pushback replies, and one 30-second first move.
-              </p>
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div className="max-w-2xl">
+                <h1 className="font-display text-3xl font-bold tracking-tight text-[#1E1B4B] sm:text-5xl dark:text-[#F5F3FF]">
+                  Smash the small stuff you keep putting off.
+                </h1>
+                <p className="mt-3 text-[15px] font-medium leading-relaxed text-[#1E1B4B]/75 dark:text-[#DDD6FE]">
+                  Turn any nagging errand, awkward reply, or overdue call into ready-to-send drafts, pushback replies, and one 30-second first move.
+                </p>
+              </div>
+              {!authUser && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthError(null);
+                    setAccountOpen(true);
+                  }}
+                  className="inline-flex shrink-0 cursor-pointer items-center gap-2 rounded-full border-2 border-[#1E1B4B]/30 bg-white/90 px-3 py-1.5 text-xs font-bold text-[#1E1B4B]/80 transition-colors hover:border-[#1E1B4B] hover:bg-[#FACC15]/40 dark:border-[#4C4591] dark:bg-[#1D193A] dark:text-[#DDD6FE] dark:hover:border-[#FACC15]"
+                >
+                  <CloudOff className="h-3.5 w-3.5 stroke-[2.5] text-[#8B5CF6] dark:text-[#FACC15]" />
+                  <span>Guest Mode (Local)</span>
+                  <span className="text-[#8B5CF6] underline dark:text-[#FACC15]">Sync</span>
+                </button>
+              )}
             </div>
 
             <BrainClutterMeter
@@ -985,6 +1201,24 @@ export default function App() {
         onExportJson={handleExportJson}
         onExportCsv={handleExportCsv}
         onResetWorkspace={handleResetWorkspace}
+      />
+
+      <AccountModal
+        open={accountOpen}
+        onClose={() => setAccountOpen(false)}
+        user={authUser}
+        isConfigured={isFirebaseConfigured}
+        syncStatus={syncStatus}
+        lastSyncedAt={lastSyncedAt}
+        authBusy={authBusy}
+        authError={authError}
+        onClearError={() => setAuthError(null)}
+        onSignInGoogle={handleSignInGoogle}
+        onSignOut={handleSignOut}
+        onSyncNow={handleSyncNow}
+        queueCount={workspace.activeKits.length}
+        winsCount={workspace.completedTasks.length}
+        streak={stats.currentStreak}
       />
     </div>
   );

@@ -115,3 +115,13 @@ export interface WorkspaceState {
   soundscapeVolume: number; // 0 to 1
   clientId: string;
 }
+
+export interface AuthUserProfile {
+  uid: string;
+  displayName: string;
+  email: string | null;
+  photoURL: string | null;
+}
+
+export type SyncStatus = "local" | "syncing" | "synced" | "error";
+

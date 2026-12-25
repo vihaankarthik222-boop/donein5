@@ -1,0 +1,97 @@
+{
+  "entities": {
+    "UserWorkspace": {
+      "title": "UserWorkspace",
+      "description": "Cloud-synced DoneIn5 workspace state owned strictly by a single authenticated user, including active Execution Kits, completed wins, streaks, XP, badges, and sound preferences.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Owner Firebase Authentication UID matching the document path ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "activeKits": {
+          "type": "array",
+          "description": "Bounded list (max 200) of active Execution Kit maps."
+        },
+        "activeKitId": {
+          "type": "string",
+          "description": "Currently selected Execution Kit ID or null.",
+          "maxLength": 128
+        },
+        "completedTasks": {
+          "type": "array",
+          "description": "Bounded list (max 2000) of completed task records."
+        },
+        "activeDays": {
+          "type": "array",
+          "description": "Bounded sorted unique YYYY-MM-DD local date strings (max 3650)."
+        },
+        "unlockedBadges": {
+          "type": "object",
+          "description": "Map of achievement badge IDs to ISO unlock timestamps (max 100 entries)."
+        },
+        "toneShiftsCount": {
+          "type": "integer",
+          "description": "Total number of tone switches performed (0 to 1000000)."
+        },
+        "soundEnabled": {
+          "type": "boolean",
+          "description": "Whether completion chime sound effect is enabled."
+        },
+        "soundscapeMode": {
+          "type": "string",
+          "description": "Selected ambient focus soundscape.",
+          "enum": ["off", "rain", "brown"]
+        },
+        "soundscapeVolume": {
+          "type": "number",
+          "description": "Ambient soundscape volume between 0 and 1."
+        },
+        "xp": {
+          "type": "integer",
+          "description": "Derived XP total (50 XP per completed task, 0 to 10000000)."
+        },
+        "currentStreak": {
+          "type": "integer",
+          "description": "Current consecutive clearing streak in days (0 to 36500)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the cloud workspace was first created (immutable)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the cloud workspace was last synced."
+        }
+      },
+      "required": [
+        "uid",
+        "activeKits",
+        "completedTasks",
+        "activeDays",
+        "unlockedBadges",
+        "toneShiftsCount",
+        "soundEnabled",
+        "soundscapeMode",
+        "soundscapeVolume",
+        "xp",
+        "currentStreak",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserWorkspace"
+      },
+      "description": "Private per-user workspace document readable and writable strictly by its verified owner."
+    }
+  }
+}
