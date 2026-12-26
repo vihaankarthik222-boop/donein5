@@ -46,10 +46,22 @@ export function loadWorkspace(): WorkspaceState {
       typeof parsed.soundscapeVolume === "number" && Number.isFinite(parsed.soundscapeVolume)
         ? Math.max(0, Math.min(1, parsed.soundscapeVolume))
         : 0.45;
+    const safeActiveKits = Array.isArray(parsed.activeKits)
+      ? parsed.activeKits.filter(
+          (k): k is WorkspaceState["activeKits"][number] =>
+            Boolean(k && typeof k === "object" && typeof k.id === "string" && k.drafts && Array.isArray(k.checklist) && Array.isArray(k.call_script)),
+        )
+      : base.activeKits;
+    const safeCompleted = Array.isArray(parsed.completedTasks)
+      ? parsed.completedTasks.filter(
+          (t): t is WorkspaceState["completedTasks"][number] =>
+            Boolean(t && typeof t === "object" && typeof t.id === "string" && typeof t.task_title === "string"),
+        )
+      : base.completedTasks;
     return {
-      activeKits: Array.isArray(parsed.activeKits) ? parsed.activeKits : base.activeKits,
+      activeKits: safeActiveKits,
       activeKitId: typeof parsed.activeKitId === "string" ? parsed.activeKitId : null,
-      completedTasks: Array.isArray(parsed.completedTasks) ? parsed.completedTasks : base.completedTasks,
+      completedTasks: safeCompleted,
       activeDays: Array.isArray(parsed.activeDays)
         ? parsed.activeDays.filter((d): d is string => typeof d === "string")
         : base.activeDays,

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowRight, Shuffle, X } from "lucide-react";
 import type { ExecutionKit } from "../types";
 import { getKitMinutes, pickEasiestKit } from "../lib/badges";
@@ -20,9 +20,18 @@ export function DecisionRouletteModal({
   const [spinning, setSpinning] = useState(false);
   const [displayKit, setDisplayKit] = useState<ExecutionKit | null>(null);
   const [chosenKit, setChosenKit] = useState<ExecutionKit | null>(null);
+  const spinTimerRef = useRef<number | null>(null);
+
+  const clearSpinTimer = () => {
+    if (spinTimerRef.current !== null) {
+      window.clearTimeout(spinTimerRef.current);
+      spinTimerRef.current = null;
+    }
+  };
 
   const runSpin = (excludeId?: string) => {
     if (kits.length === 0) return;
+    clearSpinTimer();
     setSpinning(true);
     setChosenKit(null);
 
@@ -35,8 +44,9 @@ export function DecisionRouletteModal({
       if (tick < totalTicks) {
         const randomPreview = kits[tick % kits.length];
         setDisplayKit(randomPreview);
-        window.setTimeout(step, 55 + tick * 18);
+        spinTimerRef.current = window.setTimeout(step, 55 + tick * 18);
       } else {
+        spinTimerRef.current = null;
         setDisplayKit(winner);
         setChosenKit(winner);
         setSpinning(false);
@@ -48,12 +58,16 @@ export function DecisionRouletteModal({
 
   useEffect(() => {
     if (!open) {
+      clearSpinTimer();
       setSpinning(false);
       setChosenKit(null);
       setDisplayKit(null);
       return;
     }
     runSpin();
+    return () => {
+      clearSpinTimer();
+    };
   }, [open]);
 
   useEffect(() => {

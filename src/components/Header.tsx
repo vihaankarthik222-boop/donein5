@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Cloud, Moon, Settings, Sun } from "lucide-react";
 import type { AppView, AuthUserProfile, SyncStatus, ThemeMode } from "../types";
 
@@ -49,6 +49,10 @@ export function Header({
   onOpenAccount,
 }: HeaderProps) {
   const [avatarError, setAvatarError] = useState(false);
+
+  useEffect(() => {
+    setAvatarError(false);
+  }, [user?.photoURL]);
 
   return (
     <>

@@ -143,6 +143,7 @@ async function testConnection(db: Firestore): Promise<void> {
     if (error instanceof Error && error.message.includes("the client is offline")) {
       console.error("Please check your Firebase configuration.");
     }
+    // Expected permission-denied on default-deny test/connection path is harmless.
   }
 }
 
@@ -348,6 +349,9 @@ export async function saveCloudWorkspace(
       ? workspace.activeKitId
       : null;
 
+  const rawVolume = Number(workspace.soundscapeVolume);
+  const safeVolume = Number.isFinite(rawVolume) ? Math.max(0, Math.min(1, rawVolume)) : 0.45;
+
   const baseFields = stripUndefined({
     activeKits,
     activeKitId,
@@ -360,7 +364,7 @@ export async function saveCloudWorkspace(
       workspace.soundscapeMode === "rain" || workspace.soundscapeMode === "brown"
         ? workspace.soundscapeMode
         : "off",
-    soundscapeVolume: Math.max(0, Math.min(1, Number(workspace.soundscapeVolume) || 0.45)),
+    soundscapeVolume: safeVolume,
     xp: Math.max(0, Math.min(10000000, completedTasks.length * 50)),
     currentStreak: Math.max(0, Math.min(36500, Math.floor(stats.currentStreak))),
   });
@@ -379,10 +383,28 @@ export async function saveCloudWorkspace(
       });
       existingCloudDocs.add(uid);
     } else {
-      await updateDoc(ref, {
-        ...baseFields,
-        updatedAt: serverTimestamp(),
-      });
+      try {
+        await updateDoc(ref, {
+          ...baseFields,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (updateError) {
+        const code =
+          updateError && typeof updateError === "object" && "code" in updateError
+            ? String((updateError as { code?: unknown }).code)
+            : "";
+        if (code === "not-found") {
+          await setDoc(ref, {
+            uid,
+            ...baseFields,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          existingCloudDocs.add(uid);
+        } else {
+          throw updateError;
+        }
+      }
     }
     return new Date().toISOString();
   } catch (error) {

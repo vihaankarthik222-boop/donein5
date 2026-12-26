@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Check,
   CheckCircle2,
@@ -121,6 +121,15 @@ export function ExecutionKitCard({
     Boolean(kit.timer_completed) || (kit.timer_seconds_left ?? INITIAL_TIMER_SECONDS) < INITIAL_TIMER_SECONDS,
   );
   const [celebrating, setCelebrating] = useState(false);
+  const celebrateTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (celebrateTimerRef.current !== null) {
+        window.clearTimeout(celebrateTimerRef.current);
+      }
+    };
+  }, []);
 
   const catStyle = CATEGORY_POP_STYLES[kit.category] ?? CATEGORY_POP_STYLES["Admin/Errand"];
 
@@ -164,7 +173,12 @@ export function ExecutionKitCard({
     return () => window.clearInterval(id);
   }, [timerRunning, kit.id, soundEnabled]);
 
-  const activeDraft = kit.drafts[kit.selected_tone];
+  const activeDraft =
+    kit.drafts?.[kit.selected_tone] ??
+    kit.drafts?.direct ??
+    kit.drafts?.polite ??
+    kit.drafts?.firm ??
+    "";
   const progressPct = Math.round(((INITIAL_TIMER_SECONDS - secondsLeft) / INITIAL_TIMER_SECONDS) * 100);
   const completedChecks = kit.checklist.filter((c) => c.done).length;
   const estMinsSaved = getKitMinutes(kit);
@@ -230,7 +244,11 @@ export function ExecutionKitCard({
     if (celebrating) return;
     setTimerRunning(false);
     setCelebrating(true);
-    window.setTimeout(() => {
+    if (celebrateTimerRef.current !== null) {
+      window.clearTimeout(celebrateTimerRef.current);
+    }
+    celebrateTimerRef.current = window.setTimeout(() => {
+      celebrateTimerRef.current = null;
       setCelebrating(false);
       onComplete(kit, hasUsedTimer || Boolean(kit.timer_completed));
     }, 520);

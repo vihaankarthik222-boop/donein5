@@ -65,10 +65,10 @@ export function HowItWorksView({ onGoToWorkspace }: HowItWorksViewProps) {
       <div className="grid gap-5 sm:grid-cols-2">
         <div className="pop-card bg-[#FACC15] p-6 text-[#1E1B4B]">
           <h2 className="font-display text-lg font-bold">
-            Private and local-first
+            Guest-first with optional sync
           </h2>
           <p className="mt-2 text-sm font-medium leading-relaxed opacity-90">
-            No accounts, no passwords, and no cloud database. Your queue, completed wins, daily streak, and earned XP badges stay in your browser&rsquo;s local storage. Export a JSON or CSV copy anytime.
+            Start instantly in Guest Mode with your queue, wins, streaks, and XP saved right in this browser. Sign in with Google anytime to back up and sync across devices—or export a JSON/CSV copy.
           </p>
         </div>
 
