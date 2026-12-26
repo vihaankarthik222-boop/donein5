@@ -462,6 +462,9 @@ export default function App() {
     setShrinkError(null);
     setObjectionsError(null);
 
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 45_000);
+
     try {
       const response = await fetch("/api/generate-kit", {
         method: "POST",
@@ -470,6 +473,7 @@ export default function App() {
           "x-client-id": workspace.clientId,
         },
         body: JSON.stringify({ task: cleaned }),
+        signal: controller.signal,
       });
 
       const payload = (await response.json().catch(() => null)) as
@@ -488,6 +492,16 @@ export default function App() {
       }
 
       if (!response.ok || !payload?.kit) {
+        if (response.status === 404 && !payload) {
+          setGenerateError(
+            "The AI backend (/api/generate-kit) isn't running on this host yet. Open DoneIn5 with its Express server and GEMINI_API_KEY configured.",
+          );
+          return;
+        }
+        if (response.status === 504) {
+          setGenerateError("The AI took too long to respond. Please try again.");
+          return;
+        }
         setGenerateError(
           payload?.error || "Could not build your Execution Kit right now. Please try again.",
         );
@@ -523,9 +537,14 @@ export default function App() {
       }));
       setBrainDump("");
       setView("workspace");
-    } catch {
-      setGenerateError("Network error while reaching the server. Please check your connection and try again.");
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        setGenerateError("The request timed out. Please try again.");
+      } else {
+        setGenerateError("Network error while reaching the server. Please check your connection and try again.");
+      }
     } finally {
+      window.clearTimeout(timeoutId);
       setIsGenerating(false);
     }
   };

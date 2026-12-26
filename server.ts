@@ -13,7 +13,8 @@ const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === "production";
 const DAILY_KIT_LIMIT = 20;
 const DAILY_SHRINK_LIMIT = 30;
-const GEMINI_MODEL = "gemini-helium";
+const GEMINI_MODELS = ["gemini-3.5-flash-lite", "gemini-helium"] as const;
+const MODEL_TIMEOUT_MS = 25_000;
 
 interface RateBucket {
   day: string;
@@ -127,10 +128,22 @@ function createGeminiClient(): GoogleGenAI | null {
 function isRetryableError(err: unknown): boolean {
   const message = err instanceof Error ? err.message : String(err);
   const status = (err as { status?: number })?.status;
-  if (status === 429 || status === 503 || status === 504 || status === 500) {
+  if (status === 404 || status === 429 || status === 503 || status === 504 || status === 500) {
     return true;
   }
-  return /timeout|temporarily unavailable|overloaded|ECONNRESET|ETIMEDOUT/i.test(message);
+  return /timeout|timed out|temporarily unavailable|overloaded|ECONNRESET|ETIMEDOUT|Empty response|Unexpected|JSON/i.test(
+    message,
+  );
+}
+
+function isAuthOrConfigError(err: unknown): boolean {
+  const status = (err as { status?: number })?.status;
+  const rawMessage = err instanceof Error ? err.message : String(err);
+  return (
+    status === 403 ||
+    (status === 400 && /API_KEY_INVALID|API key/i.test(rawMessage)) ||
+    /PERMISSION_DENIED/i.test(rawMessage)
+  );
 }
 
 function mapGeminiError(err: unknown): { status: number; message: string } {
@@ -155,16 +168,28 @@ function mapGeminiError(err: unknown): { status: number; message: string } {
       message: "The Gemini API quota is temporarily reached. Please wait a minute and try again.",
     };
   }
+  if (/timeout|timed out|ETIMEDOUT/i.test(rawMessage) || status === 504) {
+    return {
+      status: 504,
+      message: "The AI took too long to respond. Please try again.",
+    };
+  }
   if (status === 404 || /NOT_FOUND/i.test(rawMessage)) {
     return {
       status: 502,
-      message: "The configured Gemini model could not be found. Please try again shortly.",
+      message: "The configured Gemini model is temporarily unavailable. Please try again shortly.",
     };
   }
   return {
     status: 502,
     message: "Could not generate your Execution Kit right now. Please try again in a moment.",
   };
+}
+
+function logRouteError(route: string, model: string, err: unknown): void {
+  const status = (err as { status?: number })?.status ?? "unknown";
+  const message = err instanceof Error ? err.message : String(err);
+  console.error(`[${route}] model=${model} status=${status} error=${message.slice(0, 300)}`);
 }
 
 const VALID_CATEGORIES = new Set(["Message", "Phone Call", "Admin/Errand", "Personal"]);
@@ -319,7 +344,101 @@ function normalizeKit(raw: RawKitPayload) {
 
 function parseJsonResponse(text: string): unknown {
   const cleaned = text.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "");
-  return JSON.parse(cleaned);
+  try {
+    return JSON.parse(cleaned);
+  } catch {
+    const start = cleaned.indexOf("{");
+    const end = cleaned.lastIndexOf("}");
+    if (start !== -1 && end > start) {
+      return JSON.parse(cleaned.slice(start, end + 1));
+    }
+    throw new Error("Invalid JSON returned by Gemini API");
+  }
+}
+
+function extractOutputText(interaction: unknown): string {
+  const obj = interaction as {
+    output_text?: unknown;
+    outputs?: Array<{ type?: string; text?: unknown }>;
+  };
+  if (typeof obj?.output_text === "string" && obj.output_text.trim()) {
+    return obj.output_text;
+  }
+  if (Array.isArray(obj?.outputs)) {
+    const text = obj.outputs
+      .filter((part) => typeof part?.text === "string")
+      .map((part) => part.text as string)
+      .join("\n")
+      .trim();
+    if (text) return text;
+  }
+  return "";
+}
+
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`Request timed out after ${timeoutMs}ms`)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function runJsonInteraction<T>(
+  ai: GoogleGenAI,
+  route: string,
+  options: {
+    input: string;
+    systemInstruction: string;
+    schema: Record<string, unknown>;
+  },
+): Promise<T> {
+  let lastError: unknown = null;
+
+  for (let i = 0; i < GEMINI_MODELS.length; i++) {
+    const model = GEMINI_MODELS[i];
+    try {
+      const interaction = await withTimeout(
+        ai.interactions.create({
+          model,
+          input: options.input,
+          system_instruction: options.systemInstruction,
+          generation_config: { thinking_level: "minimal" },
+          store: false,
+          response_format: {
+            type: "text",
+            mime_type: "application/json",
+            schema: options.schema,
+          },
+        }),
+        MODEL_TIMEOUT_MS,
+      );
+
+      const rawText = extractOutputText(interaction);
+      if (!rawText) {
+        throw new Error("Empty response from Gemini API");
+      }
+
+      return parseJsonResponse(rawText) as T;
+    } catch (err) {
+      lastError = err;
+      logRouteError(route, model, err);
+      if (isAuthOrConfigError(err)) {
+        throw err;
+      }
+      if (i < GEMINI_MODELS.length - 1 && isRetryableError(err)) {
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  throw lastError ?? new Error("All Gemini models failed");
 }
 
 const app = express();
@@ -473,52 +592,27 @@ app.post("/api/generate-kit", async (req: Request, res: Response) => {
     ],
   };
 
-  let lastError: unknown = null;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const interaction = await ai.interactions.create({
-        model: GEMINI_MODEL,
-        input: `Task the user has been putting off:\n${task}`,
-        system_instruction: systemInstruction,
-        generation_config: { thinking_level: "low" },
-        store: false,
-        response_format: {
-          type: "text",
-          mime_type: "application/json",
-          schema,
-        },
-      });
+  try {
+    const parsed = await runJsonInteraction<RawKitPayload>(ai, "generate-kit", {
+      input: `Task the user has been putting off:\n${task}`,
+      systemInstruction,
+      schema,
+    });
+    const kit = normalizeKit(parsed);
 
-      const rawText = interaction.output_text;
-      if (!rawText) {
-        throw new Error("Empty response from Gemini API");
-      }
+    const clientBucket = readBucket(getClientKey(req));
+    const ipBucket = readBucket(getIpKey(req));
+    clientBucket.kits += 1;
+    ipBucket.kits += 1;
 
-      const parsed = parseJsonResponse(rawText) as RawKitPayload;
-      const kit = normalizeKit(parsed);
-
-      const clientBucket = readBucket(getClientKey(req));
-      const ipBucket = readBucket(getIpKey(req));
-      clientBucket.kits += 1;
-      ipBucket.kits += 1;
-
-      res.json({
-        kit,
-        quota: getRemainingQuota(req),
-      });
-      return;
-    } catch (err) {
-      lastError = err;
-      if (attempt === 0 && isRetryableError(err)) {
-        await new Promise((resolve) => setTimeout(resolve, 650));
-        continue;
-      }
-      break;
-    }
+    res.json({
+      kit,
+      quota: getRemainingQuota(req),
+    });
+  } catch (err) {
+    const mapped = mapGeminiError(err);
+    res.status(mapped.status).json({ error: mapped.message });
   }
-
-  const mapped = mapGeminiError(lastError);
-  res.status(mapped.status).json({ error: mapped.message });
 });
 
 app.post("/api/shrink-step", async (req: Request, res: Response) => {
@@ -558,34 +652,21 @@ app.post("/api/shrink-step", async (req: Request, res: Response) => {
 
   try {
     const targetSeconds = depth >= 2 ? "10-second" : "15-second";
-    const interaction = await ai.interactions.create({
-      model: GEMINI_MODEL,
+    const parsed = await runJsonInteraction<{ micro_step?: unknown }>(ai, "shrink-step", {
       input: `Task: ${taskTitle}\nCurrent step (still feels slightly too big): ${currentStep}\nBreak this into one tiny ${targetSeconds} physical action that requires zero mental effort.`,
-      system_instruction:
+      systemInstruction:
         "You shrink overwhelming steps into one tiny, concrete physical micro-action. Return JSON with a single 'micro_step' string (max 18 words, warm matter-of-fact tone, starts with an action verb).",
-      generation_config: { thinking_level: "minimal" },
-      store: false,
-      response_format: {
-        type: "text",
-        mime_type: "application/json",
-        schema: {
-          type: "object",
-          properties: {
-            micro_step: {
-              type: "string",
-              description: "One tiny 10-to-15-second physical action.",
-            },
+      schema: {
+        type: "object",
+        properties: {
+          micro_step: {
+            type: "string",
+            description: "One tiny 10-to-15-second physical action.",
           },
-          required: ["micro_step"],
         },
+        required: ["micro_step"],
       },
     });
-
-    const rawText = interaction.output_text;
-    if (!rawText) {
-      throw new Error("Empty response from Gemini API");
-    }
-    const parsed = parseJsonResponse(rawText) as { micro_step?: unknown };
     const nextStep =
       typeof parsed.micro_step === "string" && parsed.micro_step.trim()
         ? parsed.micro_step.trim().slice(0, 220)
@@ -633,39 +714,28 @@ app.post("/api/generate-objections", async (req: Request, res: Response) => {
     typeof originalTaskRaw === "string" ? originalTaskRaw.trim().slice(0, 500) : taskTitle;
 
   try {
-    const interaction = await ai.interactions.create({
-      model: GEMINI_MODEL,
+    const parsed = await runJsonInteraction<{ objections?: unknown }>(ai, "generate-objections", {
       input: `Task: ${taskTitle}\nDetails: ${originalTask}\nProvide 2 likely pushback scenarios if the other person resists or says no, and a calm, ready-to-copy reply for each.`,
-      system_instruction:
+      systemInstruction:
         "You write practical, calm pushback replies for everyday life-admin conversations. Return valid JSON with an 'objections' array of exactly 2 objects, each containing 'scenario' (short, under 14 words) and 'reply' (1-3 natural sentences).",
-      generation_config: { thinking_level: "minimal" },
-      store: false,
-      response_format: {
-        type: "text",
-        mime_type: "application/json",
-        schema: {
-          type: "object",
-          properties: {
-            objections: {
-              type: "array",
-              items: {
-                type: "object",
-                properties: {
-                  scenario: { type: "string" },
-                  reply: { type: "string" },
-                },
-                required: ["scenario", "reply"],
+      schema: {
+        type: "object",
+        properties: {
+          objections: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                scenario: { type: "string" },
+                reply: { type: "string" },
               },
+              required: ["scenario", "reply"],
             },
           },
-          required: ["objections"],
         },
+        required: ["objections"],
       },
     });
-
-    const rawText = interaction.output_text;
-    if (!rawText) throw new Error("Empty response from Gemini API");
-    const parsed = parseJsonResponse(rawText) as { objections?: unknown };
     clientBucket.shrinks += 1;
     res.json({ objections: normalizeObjections(parsed.objections) });
   } catch (err) {
