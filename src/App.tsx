@@ -494,7 +494,7 @@ export default function App() {
       if (!response.ok || !payload?.kit) {
         if (response.status === 404 && !payload) {
           setGenerateError(
-            "The AI backend (/api/generate-kit) isn't running on this host yet. Open DoneIn5 with its Express server and GEMINI_API_KEY configured.",
+            "The AI backend (/api/generate-kit) isn't live on this host yet. Redeploy the latest code with GEMINI_API_KEY set in your hosting environment variables.",
           );
           return;
         }
