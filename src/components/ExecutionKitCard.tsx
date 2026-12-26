@@ -122,6 +122,21 @@ export function ExecutionKitCard({
   );
   const [celebrating, setCelebrating] = useState(false);
   const celebrateTimerRef = useRef<number | null>(null);
+  const secondsLeftRef = useRef<number>(secondsLeft);
+  const onTimerSyncRef = useRef(onTimerSync);
+  const timerCompletedRef = useRef(kit.timer_completed);
+
+  useEffect(() => {
+    secondsLeftRef.current = secondsLeft;
+  }, [secondsLeft]);
+
+  useEffect(() => {
+    onTimerSyncRef.current = onTimerSync;
+  }, [onTimerSync]);
+
+  useEffect(() => {
+    timerCompletedRef.current = kit.timer_completed;
+  }, [kit.timer_completed]);
 
   useEffect(() => {
     return () => {
@@ -134,10 +149,12 @@ export function ExecutionKitCard({
   const catStyle = CATEGORY_POP_STYLES[kit.category] ?? CATEGORY_POP_STYLES["Admin/Errand"];
 
   useEffect(() => {
+    const initial = kit.timer_seconds_left ?? INITIAL_TIMER_SECONDS;
+    secondsLeftRef.current = initial;
     setTimerRunning(false);
-    setSecondsLeft(kit.timer_seconds_left ?? INITIAL_TIMER_SECONDS);
+    setSecondsLeft(initial);
     setHasUsedTimer(
-      Boolean(kit.timer_completed) || (kit.timer_seconds_left ?? INITIAL_TIMER_SECONDS) < INITIAL_TIMER_SECONDS,
+      Boolean(kit.timer_completed) || initial < INITIAL_TIMER_SECONDS,
     );
     setCopied(false);
     setCopiedObjectionIdx(null);
@@ -146,7 +163,10 @@ export function ExecutionKitCard({
 
   useEffect(() => {
     if (autoStartTimerNonce > 0) {
-      setSecondsLeft((prev) => (prev === 0 ? INITIAL_TIMER_SECONDS : prev));
+      if (secondsLeftRef.current === 0) {
+        secondsLeftRef.current = INITIAL_TIMER_SECONDS;
+        setSecondsLeft(INITIAL_TIMER_SECONDS);
+      }
       setHasUsedTimer(true);
       setTimerRunning(true);
     }
@@ -155,20 +175,21 @@ export function ExecutionKitCard({
   useEffect(() => {
     if (!timerRunning) return;
     const id = window.setInterval(() => {
-      setSecondsLeft((prev) => {
-        if (prev <= 1) {
-          window.clearInterval(id);
-          setTimerRunning(false);
-          if (soundEnabled) playTimerChime();
-          onTimerSync(kit.id, 0, true);
-          return 0;
-        }
-        const next = prev - 1;
-        if (next % 5 === 0) {
-          onTimerSync(kit.id, next, kit.timer_completed);
-        }
-        return next;
-      });
+      const next = secondsLeftRef.current - 1;
+      if (next <= 0) {
+        window.clearInterval(id);
+        secondsLeftRef.current = 0;
+        setSecondsLeft(0);
+        setTimerRunning(false);
+        if (soundEnabled) playTimerChime();
+        onTimerSyncRef.current(kit.id, 0, true);
+        return;
+      }
+      secondsLeftRef.current = next;
+      setSecondsLeft(next);
+      if (next % 5 === 0) {
+        onTimerSyncRef.current(kit.id, next, timerCompletedRef.current);
+      }
     }, 1000);
     return () => window.clearInterval(id);
   }, [timerRunning, kit.id, soundEnabled]);
@@ -185,24 +206,23 @@ export function ExecutionKitCard({
   const objections = kit.objections ?? [];
 
   const handleToggleTimer = () => {
-    if (secondsLeft === 0) {
+    const nextRunning = !timerRunning;
+    if (secondsLeftRef.current === 0) {
+      secondsLeftRef.current = INITIAL_TIMER_SECONDS;
       setSecondsLeft(INITIAL_TIMER_SECONDS);
-      onTimerSync(kit.id, INITIAL_TIMER_SECONDS, true);
+      onTimerSyncRef.current(kit.id, INITIAL_TIMER_SECONDS, true);
+    } else if (!nextRunning) {
+      onTimerSyncRef.current(kit.id, secondsLeftRef.current, timerCompletedRef.current);
     }
     setHasUsedTimer(true);
-    setTimerRunning((prev) => {
-      const next = !prev;
-      if (!next) {
-        onTimerSync(kit.id, secondsLeft, kit.timer_completed);
-      }
-      return next;
-    });
+    setTimerRunning(nextRunning);
   };
 
   const handleResetTimer = () => {
     setTimerRunning(false);
+    secondsLeftRef.current = INITIAL_TIMER_SECONDS;
     setSecondsLeft(INITIAL_TIMER_SECONDS);
-    onTimerSync(kit.id, INITIAL_TIMER_SECONDS, kit.timer_completed);
+    onTimerSyncRef.current(kit.id, INITIAL_TIMER_SECONDS, timerCompletedRef.current);
   };
 
   const copyText = async (text: string) => {
